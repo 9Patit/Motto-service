@@ -1,0 +1,20 @@
+version: '3.8'
+
+services:
+  motto-service:
+    build: .
+    container_name: motto_service_app
+    restart: unless-stopped
+    # ปรับปรุงความเสถียร
+    shm_size: '2gb'         # ป้องกัน Browser Crash จาก Memory ไม่พอ
+    init: true              # จัดการ Zombie Processes (Chrome ชอบสร้างไว้)
+    ports:
+      - "3001:3001"
+    environment:
+      - NODE_ENV=production
+      - PORT=3001
+      - envHeadLess=true
+    env_file:
+      - .env
+    volumes:
+      - ./data:/app/data    # เก็บไฟล์ JSON ไว้ที่ Host ไม่หายแน่นอน
