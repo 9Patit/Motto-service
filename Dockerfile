@@ -1,8 +1,10 @@
 # Stage 1: Build stage
-# ใช้ Bookworm Slim สำหรับการ Build เพื่อความเบาและทันสมัย
 FROM node:20-bookworm-slim AS builder
 
 WORKDIR /app
+
+# ตั้งค่าให้ข้ามการโหลด Chromium ตอน npm install เพื่อประหยัดเวลาและพื้นที่
+ENV PUPPETEER_SKIP_CHROMIUM_DOWNLOAD=true
 
 # Copy package files และลง dependencies
 COPY package*.json ./

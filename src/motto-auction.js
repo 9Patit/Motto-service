@@ -1,6 +1,7 @@
 import puppeteer from "puppeteer";
 import fs from "fs";
 import path from "path";
+import readline from "readline"; // เพิ่มสำหรับรับค่าจากคีย์บอร์ด
 
 const PRICE_BOX =
   process.env.SELECTOR_PRICE_BOX ||
@@ -17,6 +18,10 @@ async function watchUntilIdle(
   page,
   { checkInterval = 1000, pollMs = 300, log } = {},
 ) {
+  // การตั้งค่า Timeout
+  const IDLE_LIMIT = 15 * 60 * 1000; // 15 นาทีในหน่วยมิลลิวินาที
+  let lastDataTimestamp = Date.now(); // เก็บเวลาล่าสุดที่มีข้อมูลใหม่เข้ามา
+
   try {
     if (log) log("Waiting for price box...");
     await page.waitForSelector(PRICE_BOX, { timeout: 60_000 });
@@ -30,6 +35,28 @@ async function watchUntilIdle(
   let stop = false;
   let allLanesFinished = false;
 
+  // --- ระบบตรวจจับการกดปุ่ม 's' เพื่อหยุดด้วยตัวเอง ---
+  if (process.stdin.isTTY) {
+    readline.emitKeypressEvents(process.stdin);
+    process.stdin.setRawMode(true);
+    process.stdin.on("keypress", (str, key) => {
+      // กดปุ่ม 's' เพื่อสั่งหยุดงานและรันส่วนต่อไป
+      if (key.name === "s") {
+        if (log)
+          log("\n[Manual Stop] User pressed 's'. Stopping and saving data...");
+        stop = true;
+      }
+      // Ctrl+C สำหรับปิดโปรแกรมทั้งหมด
+      if (key.ctrl && key.name === "c") {
+        process.exit();
+      }
+    });
+    if (log)
+      log(
+        ">>> [INFO] กดปุ่ม 's' เพื่อหยุดการดึงข้อมูลและรันขั้นตอนต่อไปได้ทันที <<<",
+      );
+  }
+
   const bindingName = `__spanEvent_${Date.now()}`;
   const statusBinding = `__statusEvent_${Date.now()}`;
 
@@ -37,13 +64,17 @@ async function watchUntilIdle(
   await page.exposeFunction(bindingName, (text, lane) => {
     const clean = (text || "").trim();
     if (!clean || seen.has(lane + clean)) return;
+
+    // อัปเดตเวลาเมื่อมีข้อมูลใหม่ (ทำให้ Idle Timeout เริ่มนับหนึ่งใหม่)
+    lastDataTimestamp = Date.now();
+
     seen.add(lane + clean);
     if (!laneTexts[lane]) laneTexts[lane] = [];
     laneTexts[lane].push(clean);
     if (log) log(`[${lane}] New data: ${clean}`);
   });
 
-  // Binding สำหรับรับสถานะการจบประมูลจากทุกเลน
+  // Binding สำหรับรับสถานะการจบประมูล
   await page.exposeFunction(statusBinding, (isFinished) => {
     if (isFinished && !allLanesFinished) {
       allLanesFinished = true;
@@ -84,13 +115,11 @@ async function watchUntilIdle(
             .querySelectorAll(EXTRA_TEXT)
             .forEach((el) => emit(el, lane));
 
-          // ตรวจสอบสถานะ "จบการประมูลแล้ว"
           if (container.querySelector(`[data-loman-key="${FINISHED_KEY}"]`)) {
             finishedLanes++;
           }
         }
 
-        // ส่งสัญญาณกลับไปถ้าทุกเลนที่โชว์อยู่จบหมดแล้ว
         const isAllDone =
           containers.length > 0 && finishedLanes === containers.length;
         if (window[STATUS_BINDING]) window[STATUS_BINDING](isAllDone);
@@ -111,14 +140,30 @@ async function watchUntilIdle(
     EXTRA_TEXT,
   );
 
-  let counter = 0;
+  // --- Loop ตรวจสอบเงื่อนไขการหยุด ---
   while (!stop) {
     await new Promise((r) => setTimeout(r, checkInterval));
 
+    const now = Date.now();
+    const idleTime = now - lastDataTimestamp;
+
+    // 1. ตรวจพบว่าจบทุกเลนจากหน้าเว็บ
     if (allLanesFinished) {
-      if (log) log("All lanes finished. Stopping watch...");
+      if (log) log("All lanes finished (Detected by DOM). Stopping...");
       stop = true;
     }
+    // 2. ข้อมูลนิ่งเกิน 15 นาที
+    else if (idleTime > IDLE_LIMIT) {
+      if (log)
+        log(`Idle Timeout: ข้อมูลไม่มีการอัปเดตเกิน 15 นาที. Stopping...`);
+      stop = true;
+    }
+  }
+
+  // คืนค่า Terminal สู่โหมดปกติ
+  if (process.stdin.isTTY) {
+    process.stdin.setRawMode(false);
+    process.stdin.removeAllListeners("keypress");
   }
 
   try {
@@ -185,31 +230,26 @@ export async function scrapeMottoAuction(onProgress) {
       });
       await page.click('button[data-loman-key="button.consent"]');
     } catch {
-      // Ignore consent button missing
+      // Ignore
     }
 
-    let allTexts = {};
-
     log("Starting auction watch...");
-
     const texts = await watchUntilIdle(page, {
       checkInterval: 1000,
       log,
     });
 
-    log("Collected Texts: " + JSON.stringify(texts, null, 2));
-
-    allTexts = texts;
+    log(`Collected data from ${Object.keys(texts).length} lanes.`);
 
     const outFile = path.resolve(process.cwd(), "data", "motto-span-text.json");
     fs.mkdirSync(path.dirname(outFile), { recursive: true });
-    fs.writeFileSync(outFile, JSON.stringify(allTexts, null, 2), "utf8");
+    fs.writeFileSync(outFile, JSON.stringify(texts, null, 2), "utf8");
 
     log("Data saved to motto-span-text.json");
 
     return {
       success: true,
-      total: Object.keys(allTexts).length,
+      total: Object.keys(texts).length,
       file: outFile,
     };
   } catch (err) {

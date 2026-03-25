@@ -230,10 +230,19 @@ export async function scrapeMottoData(onProgress) {
                   const lotRaw = lotElement?.childNodes?.[0]?.textContent || "";
                   const lot = lotRaw.split("|")[0].replace("LOT", "").trim();
                   const data = lotRaw.split("|")[1]?.trim() || "";
-                  const type =
+                  const typeCode =
                     lotElement?.className
                       .match(/icon-topic-(\w)/)?.[1]
                       ?.toUpperCase() || "";
+
+                  const typeMap = {
+                    G: "Good condition",
+                    U: "Unmoveable",
+                    N: "Not responsible",
+                    W: "Water damaged",
+                    S: "Salvage",
+                  };
+                  const type = typeMap[typeCode] || "N/A";
 
                   return {
                     lot,
