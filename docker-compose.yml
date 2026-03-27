@@ -3,6 +3,8 @@ services:
     build: .
     container_name: motto_service_app
     restart: unless-stopped
+    stdin_open: true        # ให้รอรับข้อมูลจากเทอร์มินัล (Interactive)
+    tty: true               # ให้สร้าง TTY (Terminal)
     # ปรับปรุงความเสถียร
     shm_size: '2gb'         # ป้องกัน Browser Crash จาก Memory ไม่พอ
     init: true              # จัดการ Zombie Processes (Chrome ชอบสร้างไว้)
